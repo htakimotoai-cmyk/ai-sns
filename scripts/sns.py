@@ -12,7 +12,7 @@
 環境変数:
   THREADS_ACCESS_TOKEN    Threads の長期アクセストークン
   INSTAGRAM_ACCESS_TOKEN  Instagram（Instagramログイン方式）の長期アクセストークン
-  GITHUB_REPO             画像を公開するリポジトリ（例: takimoto1128/ai-sns）※公開リポジトリ
+  GITHUB_REPO             画像を公開するリポジトリ（例: htakimotoai-cmyk/ai-sns）※公開リポジトリ
   DRY_RUN=1               実際には投稿しない（テスト用）
 キーの値は絶対に表示しないこと。
 """
