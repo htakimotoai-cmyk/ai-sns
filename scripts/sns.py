@@ -31,7 +31,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 JST = dt.timezone(dt.timedelta(hours=9))
 THREADS_BASE = "https://graph.threads.net/v1.0"
-IG_BASE = "https://graph.instagram.com/" + os.environ.get("IG_API_VERSION", "v24.0")
+IG_VER = os.environ.get("IG_API_VERSION", "v24.0")
+IG_USER = os.environ.get("IG_USER_ID", "17841426127956009")  # @salon_ai_lab
+_IG_BASE = None
+
+
+def ig_base():
+    """Instagram のAPIの入口を決める（Instagramログイン型 → Facebook型の順に試す）。"""
+    global _IG_BASE
+    if _IG_BASE:
+        return _IG_BASE
+    host = os.environ.get("IG_API_HOST", "").strip()
+    cands = [host] if host else ["graph.instagram.com", "graph.facebook.com"]
+    last = None
+    for h in cands:
+        base = "https://%s/%s" % (h, IG_VER)
+        try:
+            http("GET", "%s/%s" % (base, IG_USER), {"fields": "username", "access_token": token("INSTAGRAM_ACCESS_TOKEN")})
+            _IG_BASE = base
+            return base
+        except RuntimeError as e:
+            last = e
+    raise RuntimeError("Instagram に接続できません: %s" % last)
 HANDLE = os.environ.get("ACCOUNT_HANDLE", "@salon_ai_lab")
 
 FONT_URL = "https://github.com/google/fonts/raw/main/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf"
@@ -98,8 +119,9 @@ def cmd_check():
             print("Threads: 接続失敗 " + str(e))
     if os.environ.get("INSTAGRAM_ACCESS_TOKEN"):
         try:
-            me = http("GET", IG_BASE + "/me", {"fields": "user_id,username", "access_token": token("INSTAGRAM_ACCESS_TOKEN")})
-            print("Instagram: @%s に接続OK" % me.get("username"))
+            base = ig_base()
+            me = http("GET", "%s/%s" % (base, IG_USER), {"fields": "username", "access_token": token("INSTAGRAM_ACCESS_TOKEN")})
+            print("Instagram: @%s に接続OK（%s）" % (me.get("username"), base.split("/")[2]))
         except Exception as e:
             ok = False
             print("Instagram: 接続失敗 " + str(e))
@@ -355,7 +377,7 @@ def image_urls(pdir, n):
 
 def wait_ig_container(cid, tk):
     for _ in range(30):
-        st = http("GET", "%s/%s" % (IG_BASE, cid), {"fields": "status_code", "access_token": tk}).get("status_code")
+        st = http("GET", "%s/%s" % (ig_base(), cid), {"fields": "status_code", "access_token": tk}).get("status_code")
         if st == "FINISHED":
             return
         if st in ("ERROR", "EXPIRED"):
@@ -375,11 +397,11 @@ def post_instagram(pdir, post):
         p = dict(params, access_token=tk)
         if ai_label:
             try:
-                return http("POST", IG_BASE + "/me/media", dict(p, is_ai_generated="true"))["id"]
+                return http("POST", "%s/%s/media" % (ig_base(), IG_USER), dict(p, is_ai_generated="true"))["id"]
             except RuntimeError as e:
                 if "is_ai_generated" not in str(e):
                     raise
-        return http("POST", IG_BASE + "/me/media", p)["id"]
+        return http("POST", "%s/%s/media" % (ig_base(), IG_USER), p)["id"]
 
     children = []
     for u in urls:
@@ -388,8 +410,8 @@ def post_instagram(pdir, post):
         wait_ig_container(c, tk)
     cid = create({"media_type": "CAROUSEL", "children": ",".join(children), "caption": caption})
     wait_ig_container(cid, tk)
-    mid = http("POST", IG_BASE + "/me/media_publish", {"creation_id": cid, "access_token": tk})["id"]
-    link = http("GET", "%s/%s" % (IG_BASE, mid), {"fields": "permalink", "access_token": tk}).get("permalink")
+    mid = http("POST", "%s/%s/media_publish" % (ig_base(), IG_USER), {"creation_id": cid, "access_token": tk})["id"]
+    link = http("GET", "%s/%s" % (ig_base(), mid), {"fields": "permalink", "access_token": tk}).get("permalink")
     return {"id": mid, "permalink": link}
 
 
@@ -489,7 +511,7 @@ def cmd_insights():
             rows.append(dict(v, platform="threads"))
             rows[-1].update(post_date=post["date"], series=post.get("series", ""), title=post.get("title", ""))
         if pub.get("instagram") and os.environ.get("INSTAGRAM_ACCESS_TOKEN"):
-            v = safe_insights(IG_BASE, pub["instagram"]["id"],
+            v = safe_insights(ig_base(), pub["instagram"]["id"],
                               ["views", "reach", "likes", "comments", "saved", "shares"], token("INSTAGRAM_ACCESS_TOKEN"))
             rows.append(dict(v, platform="instagram"))
             rows[-1].update(post_date=post["date"], series=post.get("series", ""), title=post.get("title", ""))
@@ -507,7 +529,7 @@ def cmd_insights():
 def cmd_refresh():
     for name, url, grant in (
         ("THREADS_ACCESS_TOKEN", "https://graph.threads.net/refresh_access_token", "th_refresh_token"),
-        ("INSTAGRAM_ACCESS_TOKEN", "https://graph.instagram.com/refresh_access_token", "ig_refresh_token"),
+        ("INSTAGRAM_ACCESS_TOKEN", "https://graph.instagram.com/refresh_access_token", "ig_refresh_token"),  # 無期限キーなら失敗しても問題なし
     ):
         old = os.environ.get(name, "").strip()
         if not old:
