@@ -75,7 +75,7 @@ def die(msg):
 
 # ---------------------------------------------------------------- HTTP
 def http(method, url, params=None):
-    params = dict(params or {})
+    params = {k: v for k, v in dict(params or {}).items() if not (k == "access_token" and not v)}
     data = None
     if method == "GET":
         if params:
@@ -97,27 +97,27 @@ def http(method, url, params=None):
 
 
 def token(name):
-    v = os.environ.get(name, "").strip()
-    if not v:
-        die(name + " が設定されていません（クラウド環境の環境変数に設定してください）")
-    return v
+    """環境変数にキーがあれば返す。無ければ空文字（クラウドの「ネットワークシークレット」が
+    Authorization ヘッダーとして自動で付けるので、プログラムはキーを持たない）。"""
+    return os.environ.get(name, "").strip()
 
 
 # ---------------------------------------------------------------- check
 def cmd_check():
     ok = True
-    for k in ("THREADS_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN", "GITHUB_REPO"):
-        has = bool(os.environ.get(k, "").strip())
-        print("%-24s %s" % (k, "設定あり" if has else "未設定"))
-        ok = ok and has
-    if os.environ.get("THREADS_ACCESS_TOKEN"):
+    for k in ("THREADS_ACCESS_TOKEN", "INSTAGRAM_ACCESS_TOKEN"):
+        print("%-24s %s" % (k, "環境変数にあり" if os.environ.get(k, "").strip() else "環境変数なし（ネットワークシークレット経由で接続）"))
+    has = bool(os.environ.get("GITHUB_REPO", "").strip())
+    print("%-24s %s" % ("GITHUB_REPO", "設定あり" if has else "未設定"))
+    ok = ok and has
+    if True:
         try:
             me = http("GET", THREADS_BASE + "/me", {"fields": "id,username", "access_token": token("THREADS_ACCESS_TOKEN")})
             print("Threads: @%s に接続OK" % me.get("username"))
         except Exception as e:
             ok = False
             print("Threads: 接続失敗 " + str(e))
-    if os.environ.get("INSTAGRAM_ACCESS_TOKEN"):
+    if True:
         try:
             base = ig_base()
             me = http("GET", "%s/%s" % (base, IG_USER), {"fields": "username", "access_token": token("INSTAGRAM_ACCESS_TOKEN")})
@@ -505,12 +505,12 @@ def cmd_insights():
         if (today - pdate).days > 14:
             continue
         pub = post.get("published", {})
-        if pub.get("threads") and os.environ.get("THREADS_ACCESS_TOKEN"):
+        if pub.get("threads"):
             v = safe_insights(THREADS_BASE, pub["threads"]["id"],
                               ["views", "likes", "replies", "reposts", "quotes", "shares"], token("THREADS_ACCESS_TOKEN"))
             rows.append(dict(v, platform="threads"))
             rows[-1].update(post_date=post["date"], series=post.get("series", ""), title=post.get("title", ""))
-        if pub.get("instagram") and os.environ.get("INSTAGRAM_ACCESS_TOKEN"):
+        if pub.get("instagram"):
             v = safe_insights(ig_base(), pub["instagram"]["id"],
                               ["views", "reach", "likes", "comments", "saved", "shares"], token("INSTAGRAM_ACCESS_TOKEN"))
             rows.append(dict(v, platform="instagram"))
@@ -532,14 +532,11 @@ def cmd_refresh():
         ("INSTAGRAM_ACCESS_TOKEN", "https://graph.instagram.com/refresh_access_token", "ig_refresh_token"),  # 無期限キーなら失敗しても問題なし
     ):
         old = os.environ.get(name, "").strip()
-        if not old:
-            print("%s: 未設定のためスキップ" % name)
-            continue
         try:
             r = http("GET", url, {"grant_type": grant, "access_token": old})
             days = int(r.get("expires_in", 0)) // 86400
-            same = r.get("access_token") == old
-            print("%s: 延長しました（残り約%d日）%s" % (name, days, "" if same else "※新しいトークンが発行されました。環境変数の更新が必要です"))
+            same = (not old) or r.get("access_token") == old
+            print("%s: 延長しました（残り約%d日）%s" % (name, days, "" if same else "※新しいトークンが発行されました。設定の更新が必要です"))
         except Exception as e:
             print("%s: 延長に失敗 %s" % (name, e))
 
